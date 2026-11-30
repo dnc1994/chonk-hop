@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Chonk Hop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Titan+One&family=Nunito:wght@700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout: one full-bleed 3D pond. Score floats top centre, hint sits at the bottom, result card in the middle. */
+  --pond:#2f9fb3;
+  --ink:#0f3a44;
+  --cream:#fff8dc;
+  --frog:#74d354;
+  --tongue:#ff5f86;
+  --sun:#ffd23f;
+  --display:"Titan One","Arial Rounded MT Bold","Trebuchet MS",sans-serif;
+  --body:"Nunito","Avenir Next","Segoe UI",system-ui,sans-serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--pond);color:var(--cream);font-family:var(--body);font-weight:700;overflow:hidden;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer}
+#hud{position:fixed;inset:0;pointer-events:none}
+#score{position:absolute;top:14px;left:0;right:0;text-align:center;font:400 68px/1 var(--display);
+  text-shadow:0 4px 0 var(--ink);font-variant-numeric:tabular-nums;opacity:0;transition:opacity .3s}
+#chonk{position:absolute;top:88px;left:0;right:0;text-align:center;font-size:15px;letter-spacing:.14em;
+  text-transform:uppercase;text-shadow:0 2px 0 var(--ink);opacity:0;transition:opacity .3s}
+#best{position:absolute;top:18px;left:16px;font-size:14px;letter-spacing:.08em;text-transform:uppercase;text-shadow:0 2px 0 var(--ink)}
+#mute{position:absolute;top:10px;right:12px;pointer-events:auto;font:inherit;font-size:13px;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--cream);background:rgba(15,58,68,.55);border:2px solid var(--cream);border-radius:999px;padding:8px 14px;cursor:pointer}
+#mute:focus-visible,#again:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+.playing #score,.playing #chonk.on{opacity:1}
+#title{position:absolute;top:13%;left:16px;right:16px;text-align:center;transition:opacity .35s,transform .35s}
+#title h1{margin:0;font:400 clamp(52px,17vw,112px)/.86 var(--display);color:var(--sun);
+  text-shadow:0 5px 0 var(--ink),0 12px 22px rgba(15,58,68,.35);letter-spacing:.01em;text-wrap:balance}
+#title p{margin:14px 0 0;font-size:17px;text-shadow:0 2px 0 var(--ink)}
+.playing #title{opacity:0;transform:translateY(-16px)}
+#hint{position:absolute;bottom:9%;left:16px;right:16px;text-align:center;font-size:19px;font-weight:900;
+  text-shadow:0 2px 0 var(--ink);transition:opacity .35s}
+#hint span{display:inline-block;background:rgba(15,58,68,.6);padding:10px 18px;border-radius:999px}
+.hint-off #hint{opacity:0}
+#toast{position:absolute;top:176px;left:16px;right:16px;text-align:center;font:400 24px/1.1 var(--display);color:var(--sun);
+  text-shadow:0 3px 0 var(--ink);opacity:0;transform:scale(.8);transition:opacity .25s,transform .25s}
+#toast.on{opacity:1;transform:scale(1)}
+.pop{position:absolute;left:0;top:0;font:400 26px/1 var(--display);text-shadow:0 3px 0 var(--ink);white-space:nowrap;
+  animation:pop 1s ease-out forwards;will-change:transform,opacity}
+.pop.big{font-size:34px;color:var(--sun)}
+.pop.pink{color:#ffb3c7}
+@keyframes pop{0%{opacity:0;margin-top:0;scale:.6}15%{opacity:1;scale:1.15}30%{scale:1}100%{opacity:0;margin-top:-90px}}
+#over{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;
+  background:rgba(15,58,68,.35);opacity:0;visibility:hidden;transition:opacity .3s,visibility .3s}
+#over.on{opacity:1;visibility:visible;pointer-events:auto}
+#card{width:min(360px,100%);background:var(--cream);color:var(--ink);border-radius:26px;padding:24px 22px 22px;
+  border:4px solid var(--ink);box-shadow:0 10px 0 var(--ink);display:flex;flex-direction:column;gap:14px;text-align:center}
+#card .eyebrow{font-size:13px;letter-spacing:.14em;text-transform:uppercase;opacity:.7}
+#cause{font:400 27px/1.1 var(--display);text-wrap:balance}
+#stats{display:flex;justify-content:center;gap:10px;font-variant-numeric:tabular-nums}
+#stats div{flex:1;background:rgba(15,58,68,.08);border-radius:14px;padding:10px 4px}
+#stats b{display:block;font:400 30px/1 var(--display)}
+#stats span{font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+#nexthat{font-size:15px}
+#again{font:400 24px/1 var(--display);color:var(--ink);background:var(--frog);border:4px solid var(--ink);border-radius:999px;
+  padding:14px 20px;cursor:pointer;box-shadow:0 5px 0 var(--ink)}
+#again:active{transform:translateY(3px);box-shadow:0 2px 0 var(--ink)}
+#err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:24px;text-align:center;font-size:18px}
+#zoom{position:absolute;top:112px;left:50%;width:min(240px,62%);text-align:center;opacity:0;transform:translateX(-50%) scale(.8);transition:opacity .25s,transform .25s}
+#zoom.on{opacity:1;transform:translateX(-50%) scale(1)}
+#zoom b{display:block;font:400 26px/1 var(--display);letter-spacing:.04em;color:transparent;
+  background:linear-gradient(90deg,#ff4d6d,#ff9f1c,#ffd23f,#74d354,#4fc3f7,#b388ff);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 3px 0 var(--ink))}
+#zoombar{height:10px;margin-top:6px;border-radius:99px;background:rgba(15,58,68,.55);overflow:hidden;border:2px solid var(--cream)}
+#zoombar i{display:block;height:100%;width:100%;background:var(--sun);transform-origin:left}
+#perks{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px;font-size:12px;letter-spacing:.04em}
+#perks span{background:rgba(15,58,68,.6);padding:5px 10px;border-radius:999px}
+#draft{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;
+  background:rgba(15,58,68,.45);opacity:0;visibility:hidden;transition:opacity .2s,visibility .2s}
+#draft.on{opacity:1;visibility:visible;pointer-events:auto}
+#draft .sheet{width:min(380px,100%);display:flex;flex-direction:column;gap:12px;text-align:center}
+#draft h2{margin:0;font:400 36px/1 var(--display);color:var(--sun);text-shadow:0 4px 0 var(--ink)}
+#draft p{margin:0 0 4px;font-size:15px;text-shadow:0 2px 0 var(--ink)}
+#choices{display:flex;flex-direction:column;gap:12px}
+.perk{font:inherit;text-align:left;color:var(--ink);background:var(--cream);border:4px solid var(--ink);border-radius:20px;
+  padding:14px 16px;box-shadow:0 6px 0 var(--ink);cursor:pointer;display:flex;flex-direction:column;gap:4px}
+.perk b{font:400 22px/1.05 var(--display)}
+.perk span{font-size:15px;line-height:1.3}
+.perk small{font-size:12px;letter-spacing:.1em;text-transform:uppercase;opacity:.65}
+.perk:active{transform:translateY(3px);box-shadow:0 3px 0 var(--ink)}
+.perk:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){.pop{animation-duration:.6s}#title,#toast,#over{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="Chonk Hop game. Hold to charge a hop, release to jump to the next pad. Tap while airborne to burp and drop."></canvas>
+<div id="hud">
+  <div id="title"><h1>Chonk Hop</h1><p>One frog. Many snacks. A pond full of poor decisions.</p></div>
+  <div id="score">0</div>
+  <div id="chonk"></div>
+  <div id="best"></div>
+  <button id="mute" type="button">Sound on</button>
+  <div id="toast"></div>
+  <div id="zoom"><b>Zoomies ×2</b><div id="zoombar"><i></i></div></div>
+  <div id="perks"></div>
+  <div id="hint"><span>Hold anywhere to charge. Let go to hop.</span></div>
+  <div id="over" role="dialog" aria-labelledby="cause">
+    <div id="card">
+      <div class="eyebrow">Cause of death</div>
+      <div id="cause"></div>
+      <div id="stats">
+        <div><b id="s-score">0</b><span>Score</span></div>
+        <div><b id="s-best">0</b><span>Best</span></div>
+        <div><b id="s-flies">0</b><span>Flies</span></div>
+      </div>
+      <div id="nexthat"></div>
+      <button id="again" type="button">Hop again</button>
+    </div>
+  </div>
+  <div id="draft" role="dialog" aria-labelledby="draft-h">
+    <div class="sheet"><h2 id="draft-h">Pick a mutation</h2><p>The pond provides. Choose one.</p><div id="choices"></div></div>
+  </div>
+  <div id="err">This game needs WebGL, and this browser would not start it. Try opening it in another browser.</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+<script id="glb" type="application/octet-stream">/*GLB*/</script>
