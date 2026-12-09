@@ -747,9 +747,136 @@ obj("fish", b.mesh("fish"))
 croc.location = (0, 0, 0)
 
 # =====================================================================
+# ROUND THREE: pieces for the extra environments
+# =====================================================================
+import random as _r; _r.seed(11)
+
+# -- ice floe
+b = B(); bm = b.bm; nseg = 9
+fang = [2 * pi * k / nseg + _r.uniform(-0.18, 0.18) for k in range(nseg)]
+frad = [1.14 + _r.uniform(-0.1, 0.12) for k in range(nseg)]
+ring = lambda f, z: [bm.verts.new((f * frad[k] * cos(fang[k]), f * frad[k] * sin(fang[k]), z)) for k in range(nseg)]
+ftop, fsnow, fbot = ring(1.0, 0.14), ring(0.87, 0.2), ring(0.84, -0.32)
+fc = bm.verts.new((0, 0, 0.21))
+for k in range(nseg):
+    j = (k + 1) % nseg
+    bm.faces.new((fc, fsnow[k], fsnow[j])); bm.faces.new((fsnow[k], ftop[k], ftop[j], fsnow[j])); bm.faces.new((ftop[k], fbot[k], fbot[j], ftop[j]))
+bm.faces.new(fbot)
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:]); bm.normal_update()
+b._paint(0, lambda p, n: mix('#5aaed8', '#c4e9f9', (p.z + 0.32) / 0.46))
+for f in bm.faces:
+    if f.normal.z > 0.5:
+        col = L('#ffffff' if len(f.verts) == 3 else '#e3f3fc')
+        for l in f.loops: l[b.col] = col
+for x, y, r in [(0.45, 0.3, 0.2), (-0.5, -0.25, 0.16), (-0.1, 0.62, 0.13)]:
+    b.sphere((x, y, 0.2), r, '#ffffff', scale=(1, 1, 0.35), u=10, v=6)
+obj("pad_floe", b.mesh("pad_floe", angle=25))
+floe_top = 0.2
+
+# -- walrus (snout towards -Y)
+wal_me = metablob("walrus", [
+    ((0, 0.08, 0.3), (0.78, 0.84, 0.5)),
+    ((0.25, -0.68, 0.24), (0.3, 0.27, 0.25)), ((-0.25, -0.68, 0.24), (0.3, 0.27, 0.25)),
+], res=0.055, decim=0.5)
+wtree, _k5 = bvh_of(wal_me)
+def wal_col(p, n):
+    c = mix('#b08060', '#8e6247', sstep(0.5, 0.0, p.z))
+    for sx in (-1, 1): c = mix(c, '#d2a688', sstep(0.34, 0.16, (p - Vector((0.25 * sx, -0.72, 0.24))).length))
+    return c
+b = B(); b.add_mesh(wal_me, None)
+bmesh.ops.bisect_plane(b.bm, geom=b.bm.verts[:] + b.bm.edges[:] + b.bm.faces[:], plane_co=(0, 0, -0.12), plane_no=(0, 0, 1), clear_inner=True)
+b._paint(0, wal_col)
+for sx in (-1, 1):
+    for dx_, dz_ in [(-0.1, 0.02), (0.02, 0.07), (0.12, 0.0), (-0.04, -0.07), (0.08, -0.09)]:
+        hit = wtree.ray_cast(Vector((0.25 * sx + dx_, -3, 0.24 + dz_)), Vector((0, 1, 0)))[0]
+        if hit: b.sphere(hit, 0.018, '#4a3226', u=6, v=4)
+    hit = wtree.ray_cast(Vector((0.3 * sx, -0.3, 3)), Vector((0, 0, -1)))[0]
+    b.sphere(hit + Vector((0, -0.02, 0.0)), 0.065, '#16161d', u=10, v=8)
+    b.sphere(hit + Vector((-0.02, -0.06, 0.04)), 0.02, '#ffffff', u=6, v=4)
+    b.cone((0.2 * sx, -0.86, 0.08), 0.014, 0.07, 0.5, '#fff6e0', rot=(radians(-14), radians(6 * sx), 0), seg=10)
+hit = wtree.ray_cast(Vector((0, -0.62, 3)), Vector((0, 0, -1)))[0]
+b.sphere(hit + Vector((0, -0.05, -0.02)), 1, '#3b2418', scale=(0.11, 0.08, 0.06), u=10, v=6)
+obj("pad_walrus", b.mesh("pad_walrus"))
+walrus_top = wtree.ray_cast(Vector((0, 0.05, 3)), Vector((0, 0, -1)))[0].z
+
+# -- beach ball
+b = B(); bc = Vector((0, 0, 0.5)); brot = Euler((radians(24), radians(14), 0)); binv = brot.to_matrix().inverted()
+b.sphere(bc, 0.76, None, rot=tuple(brot), u=24, v=16)
+ballcols = ['#ff4d6d', '#ffffff', '#ffd23f', '#ffffff', '#3a86ff', '#ffffff']
+def ball_col(p, n):
+    q = binv @ (p - bc)
+    if abs(q.z) > 0.7: return '#ffffff'
+    return ballcols[int((atan2(q.y, q.x) + pi) / (2 * pi) * 6) % 6]
+paint_faces(b, b.bm.faces[:], ball_col)
+obj("pad_ball", b.mesh("pad_ball", angle=80))
+ball_top = bc.z + 0.76
+
+# -- air mattress (long axis X)
+ribs = [-0.52 + 0.26 * k for k in range(5)]
+mat_me = metablob("mattress", [((0.12, y, 0.07), (1.12, 0.17, 0.13)) for y in ribs] + [((-1.02, 0, 0.12), (0.24, 0.6, 0.17))], res=0.05, decim=0.45)
+mtree, _k6 = bvh_of(mat_me)
+def mat_col(p, n):
+    if p.x < -0.86: return mix('#ffd23f', '#ffb703', sstep(0.2, 0.0, p.z))
+    k = min(range(5), key=lambda i: abs(p.y - ribs[i]))
+    return '#ff6b6b' if k % 2 == 0 else '#fff4e6'
+b = B(); b.add_mesh(mat_me, mat_col)
+obj("pad_mattress", b.mesh("pad_mattress"))
+mattress_top = mtree.ray_cast(Vector((0.3, 0, 3)), Vector((0, 0, -1)))[0].z
+
+# -- donut float
+b = B(); bm = b.bm; Rd, rd, nu, nv, dz0 = 0.62, 0.3, 36, 14, 0.14; grid = []
+for iu in range(nu):
+    a = 2 * pi * iu / nu
+    grid.append([bm.verts.new(((Rd + rd * cos(2 * pi * iv / nv)) * cos(a), (Rd + rd * cos(2 * pi * iv / nv)) * sin(a), dz0 + rd * sin(2 * pi * iv / nv))) for iv in range(nv)])
+for iu in range(nu):
+    for iv in range(nv):
+        bm.faces.new((grid[iu][iv], grid[(iu + 1) % nu][iv], grid[(iu + 1) % nu][(iv + 1) % nv], grid[iu][(iv + 1) % nv]))
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+b._paint(0, lambda p, n: '#ff8fc8' if p.z > dz0 + 0.02 + 0.06 * sin(7 * atan2(p.y, p.x)) else '#e9b872')
+for k in range(46):
+    a = _r.uniform(0, 2 * pi); ph = _r.uniform(0.7, 2.4)
+    pos = ((Rd + rd * cos(ph)) * cos(a), (Rd + rd * cos(ph)) * sin(a), dz0 + rd * sin(ph) + 0.004)
+    b.box(pos, (0.075, 0.022, 0.022), _r.choice(['#ffffff', '#ffd23f', '#3a86ff', '#74d354', '#ff4d6d']), rot=(_r.uniform(0, 3), _r.uniform(-0.4, 0.4), _r.uniform(0, 3)))
+obj("pad_donut", b.mesh("pad_donut"))
+donut_top = dz0 + rd
+
+# -- dragonfly (faces -Y, origin at the thorax) and one wing (root at origin, extends +X)
+b = B()
+b.tube([(0, 0.04 + 0.1 * k, 0.02 - 0.004 * k) for k in range(10)], lambda u: 0.036 * (1 - 0.55 * u), lambda p, n: mix('#19b5a5', '#0b6e66', sstep(0.2, 0.9, sin(p.y * 42))), seg=8)
+b.sphere((0, -0.04, 0.02), 0.09, '#11998e', scale=(1, 1.45, 1), u=12, v=8)
+b.sphere((0, -0.2, 0.03), 0.07, '#19b5a5', u=10, v=8)
+for sx in (-1, 1): b.sphere((0.058 * sx, -0.235, 0.05), 0.056, '#ff5d8f', u=10, v=8)
+obj("dfly_body", b.mesh("dfly_body"))
+b = B(); b.sphere((0.36, 0, 0), 1, '#e6fbff', scale=(0.36, 0.08, 0.004), u=14, v=6)
+obj("dfly_wing", b.mesh("dfly_wing"), None, (0, 0, 0), mat=MAT_WING)
+
+# -- skip star (faces -Y)
+b = B(); bm = b.bm
+sv = [bm.verts.new(((0.3 if k % 2 == 0 else 0.13) * sin(2 * pi * k / 10), 0, (0.3 if k % 2 == 0 else 0.13) * cos(2 * pi * k / 10))) for k in range(10)]
+sf, sb = bm.verts.new((0, -0.08, 0)), bm.verts.new((0, 0.08, 0))
+for k in range(10):
+    bm.faces.new((sf, sv[k], sv[(k + 1) % 10])); bm.faces.new((sb, sv[(k + 1) % 10], sv[k]))
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:]); bm.normal_update()
+for i_, f in enumerate(bm.faces):
+    col = L('#ffe066' if i_ % 4 < 2 else '#f9b800')
+    for l in f.loops: l[b.col] = col
+obj("star", b.mesh("star", angle=5))
+
+# -- ice chunk and a pool noodle (noodle is white so the game can tint it)
+b = B(); bmesh.ops.create_icosphere(b.bm, subdivisions=2, radius=1)
+for v in b.bm.verts:
+    v.co *= 1 + 0.25 * noise.noise(v.co * 1.9 + Vector((5, 1, 2)))
+    v.co = Vector((v.co.x * 0.5, v.co.y * 0.45, v.co.z * 0.42 + 0.1))
+b.bm.normal_update()
+paint_faces(b, b.bm.faces[:], lambda p, n: mix('#8fcdea', '#ffffff', sstep(0.1, 0.8, n.z)))
+obj("ice_chunk", b.mesh("ice_chunk", angle=1))
+b = B(); b.tube([(1.1 * sin(t), 1.1 * cos(t) - 1.1, 0.04) for t in [-0.9 + 0.15 * k for k in range(13)]], 0.085, '#ffffff', seg=10, taper=False)
+obj("noodle", b.mesh("noodle"))
+
+# =====================================================================
 # EXPORT
 # =====================================================================
-meta = {"croc_top": croc_top, "duck_top": duck_top, "hippo_top": hippo_top, "hat_at": list(hat_at), "mouth": list(mouth)}
+meta = {"floe_top": floe_top, "walrus_top": walrus_top, "ball_top": ball_top, "mattress_top": mattress_top, "donut_top": donut_top, "shroom_top": 1.05, "croc_top": croc_top, "duck_top": duck_top, "hippo_top": hippo_top, "hat_at": list(hat_at), "mouth": list(mouth)}
 tris = 0
 for o in scene.objects:
     if o.type == 'MESH':
@@ -824,4 +951,14 @@ if RENDER:
         scene.objects["pad_croc"].rotation_euler.z = radians(-18)
         scene.objects["pad_croc_jaw"].rotation_euler.y = radians(-28)
         show(list(lay.keys()) + ["pad_croc_jaw"]); look((0, -10.5, 7.0), (0, 0.0, 0.2), 62); shot(OUT + "/props2.png", 1400, 800)
+    if "f" in which:
+        frog.location = (0, -200, 0)
+        for o in scene.objects:
+            if o.type == 'MESH' and o.name != "ground" and o.parent is None: o.location = (0, -300, 0)
+        lay = {"pad_floe": (-3.3, 1.5), "pad_walrus": (-0.6, 1.7), "pad_ball": (1.7, 1.6), "pad_mattress": (-2.6, -1.2), "pad_donut": (0.6, -1.0),
+               "dfly_body": (2.4, -1.3), "star": (3.5, 1.2), "ice_chunk": (3.6, -0.4), "noodle": (2.5, -2.6)}
+        for n, (x, y) in lay.items(): scene.objects[n].location = (x, y, 0)
+        scene.objects["dfly_body"].location.z = 0.7; scene.objects["dfly_body"].rotation_euler.z = radians(-35); scene.objects["star"].location.z = 0.6
+        scene.objects["pad_walrus"].rotation_euler.z = radians(-15); scene.objects["pad_mattress"].rotation_euler.z = radians(12)
+        show(list(lay.keys())); look((0, -10.5, 7.0), (0, 0.0, 0.2), 62); shot(OUT + "/props3.png", 1400, 800)
 print("DONE")

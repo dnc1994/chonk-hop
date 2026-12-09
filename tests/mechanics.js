@@ -1,71 +1,92 @@
-// Headless playtest: forces each new mechanic in turn and saves screenshots.
-const { chromium } = require('playwright'); const fs=require('fs'); const path=require('path');
-(async()=>{
-  const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--no-sandbox'] });
-  const ctx = await browser.newContext({ viewport:{width:390,height:780}, deviceScaleFactor:1.5, hasTouch:true });
-  const page = await ctx.newPage();
-  const logs=[]; page.on('console',m=>{ if(m.type()==='error'&&!/ERR_FAILED/.test(m.text())) logs.push('console.error: '+m.text()); }); page.on('pageerror',e=>logs.push('PAGEERROR '+e.message+' '+(e.stack||'').split('\n')[1]));
-  await page.route('**/*', route=>{ const u=route.request().url(); if(u.startsWith('file:')) return route.continue();
-    const m=u.match(/cdn\.jsdelivr\.net\/npm\/three@0\.147\.0\/(.*)$/);
-    if(m) return route.fulfill({ body: fs.readFileSync(path.join('node_modules/three',m[1])), contentType:'application/javascript' }); return route.abort(); });
-  await page.goto('file://'+path.resolve('dist/index.html'));
-  await page.waitForFunction(()=>window.__chonk, null, {timeout:30000});
-  fs.mkdirSync('shots',{recursive:true});
-  const S=async n=>page.screenshot({path:'shots/'+n+'.png'});
-  const st=()=>page.evaluate(()=>{const c=window.__chonk,G=c.G;return {st:G.state,score:G.score,chonk:G.chonk,cur:G.cur,zoom:+G.zoom.toFixed(1),paused:G.paused,pend:G.pendingDraft,perks:G.perks,pad:c.F.pad&&c.F.pad.type,next:c.pads()[G.cur+1]&&c.pads()[G.cur+1].type};});
-  const settle=async()=>{ await page.waitForFunction(()=>{const G=window.__chonk.G; return (G.state==='idle'&&!G.pendingDraft)||G.state==='dead'||G.paused;},null,{timeout:60000}); };
-  const hop=async(extra=0)=>{ await page.evaluate(e=>{const c=window.__chonk; c.press(); c.fire(e);}, extra); await page.waitForTimeout(60); await settle(); };
-  const pickPerk=async(i=0)=>{ if((await st()).paused){ await page.waitForTimeout(300); await page.click('#choices .perk:nth-child('+(i+1)+')'); await page.waitForTimeout(150);} };
-  const out=async l=>logs.push(l+' '+JSON.stringify(await st()));
+// Drives each mechanic once and checks it did what it should.
+const { open } = require('./lib');
+(async () => {
+  const t = await open(); let bad = 0;
+  const check = (name, ok, extra) => { t.logs.push((ok ? 'ok   ' : 'FAIL ') + name + (extra ? ' ' + extra : '')); if (!ok) bad = 1; };
+  const fresh = async (mode, opts) => { await t.ev(([m, o]) => { const c = window.__chonk; Object.assign(c.S, { noChase: true, forceInline: false, forceRide: false, force: [] }, o || {}); c.setMode(m); }, [mode, opts]); await t.page.waitForTimeout(300); };
   try {
-    await page.evaluate(()=>{ window.__chonk.S.force=['lily','lily','shroom','lotus','croc','lily','turtle','lily']; });
-    // pads spawn one ahead, so the forced list applies from pad 2 onward
-    await hop(); await hop(); await out('after 2 hops (fly eaten?)');
-    await S('20_hint');
-    await hop(); await out('hop3');
-    // next is the mushroom: capture mid-bounce
-    await page.evaluate(()=>{const c=window.__chonk; c.press(); c.fire(0);}); 
-    await page.waitForFunction(()=>window.__chonk.F.jump&&window.__chonk.F.jump.auto,null,{timeout:30000}); await page.waitForTimeout(250); await S('21_boing');
-    await settle(); await out('after mushroom');
-    if((await st()).paused){ await S('22_draft'); await pickPerk(0); await out('picked'); }
-    // onto the croc, wait for the jaw to open
-    await hop(); await out('on croc?');
-    if((await st()).paused){ await S('22_draft'); await pickPerk(0); }
-    await page.waitForFunction(()=>{const p=window.__chonk.F.pad; return !p||p.timer<0.9||window.__chonk.G.state==='dead';},null,{timeout:60000}); await S('23_croc');
-    await hop(); await out('left croc');
-    // burp brake: overshoot on purpose, then tap mid-air
-    await page.evaluate(()=>{ window.__chonk.G.chonk=Math.max(2,window.__chonk.G.chonk); window.__chonk.setScore(); });
-    await page.evaluate(()=>{const c=window.__chonk; c.press(); c.fire(0.35);});
-    await page.waitForFunction(()=>{const j=window.__chonk.F.jump; if(!j) return false; const n=window.__chonk.pads()[window.__chonk.G.cur+1]; return Math.hypot(window.__chonk.F.x-n.x, window.__chonk.F.z-n.z)<0.25;},null,{timeout:30000,polling:'raf'});
-    await page.evaluate(()=>window.__chonk.press()); await page.waitForTimeout(80); await S('24_burp'); await settle(); await out('after burp');
-    await pickPerk(1);
-    // zoomies + night
-    await page.evaluate(()=>{ window.__chonk.startZoom(60); window.__chonk.G.tod=30; });
-    for(let i=0;i<3;i++){ await hop(); await pickPerk(2); }
-    await page.waitForTimeout(1500); await page.evaluate(()=>{const c=window.__chonk; c.press();}); await page.waitForTimeout(300); await S('25_night_zoom'); await page.evaluate(()=>window.__chonk.fire(0)); await page.waitForTimeout(350); await S('26_night_air'); await settle(); await pickPerk(0);
-    await out('night');
-    await page.evaluate(()=>{ window.__chonk.G.tod=19; }); await page.waitForTimeout(2500); await hop(); await pickPerk(0); await page.waitForTimeout(600); await S('27_dusk');
-    // floaties rescue, then a fish death
-    await page.evaluate(()=>{ const G=window.__chonk.G; G.perks.vest=1; G.zoom=0.01; window.__chonk.setScore(); window.__chonk.setPerks(); });
-    await page.waitForTimeout(300); await S('28_floaties');
-    await page.evaluate(()=>{const c=window.__chonk; c.press(); c.fire(-0.3);}); await page.waitForTimeout(120); await settle(); await out('after rescue'); await pickPerk(0);
-    await page.evaluate(()=>{ Math.random=()=>0.01; });
-    await page.evaluate(()=>{const c=window.__chonk; c.G.chonk=0; c.press(); c.fire(0.6);});
-    await page.waitForFunction(()=>window.__chonk.G.state==='dead',null,{timeout:30000});
-    await page.waitForFunction(()=>window.__chonk.F.root.visible===false,null,{timeout:60000}).catch(()=>logs.push('no fish gulp')); await page.waitForTimeout(120); await S('29_fish');
-    await page.waitForFunction(()=>document.getElementById('over').classList.contains('on'),null,{timeout:60000}); await page.waitForTimeout(400); await S('30_over');
-    logs.push('cause: '+await page.evaluate(()=>document.getElementById('cause').textContent));
-    await page.evaluate(()=>{ Math.random=(function(){let s=7;return ()=>{s=(s*16807)%2147483647;return (s-1)/2147483646;};})(); });
-    // long random soak across restarts
-    await page.click('#again'); await page.waitForTimeout(300);
-    let deaths=0, maxCur=0;
-    for(let i=0;i<70;i++){ const s=await st(); maxCur=Math.max(maxCur,s.cur);
-      if(s.st==='dead'){ deaths++; await page.waitForFunction(()=>document.getElementById('over').classList.contains('on'),null,{timeout:60000}); await page.click('#again'); await page.waitForTimeout(200); continue; }
-      if(s.paused){ await pickPerk(i%3); continue; }
-      await hop((Math.random()-0.5)*0.1); }
-    logs.push('soak: deaths '+deaths+' maxCur '+maxCur+' '+JSON.stringify(await st()));
-    await S('31_soak');
-  } catch(e){ logs.push('TEST ERR '+e.message.split('\n')[0]); await S('99_err'); await out('state at error'); }
-  console.log(logs.join('\n'));
-  await browser.close();
+    // burp brake + mutation draft
+    await fresh('pond'); await t.hop(); await t.hop();
+    await t.ev(() => { const c = window.__chonk; c.G.chonk = 3; c.press(); c.fire(0.35); });
+    await t.page.waitForFunction(() => { const c = window.__chonk, j = c.F.jump; if (!j) return false; const n = c.pads()[c.G.cur + 1]; return Math.hypot(c.F.x - n.x, c.F.z - n.z) < 0.3; }, null, { timeout: 30000, polling: 'raf' });
+    await t.ev(() => window.__chonk.press()); await t.settle();
+    let s = await t.st(); check('burp brake lands and spends chonk', s.st !== 'dead' && s.chonk <= 3, JSON.stringify(s));
+    await t.hop(); await t.hop(); s = await t.st();
+    check('mutation draft opens after pad 4', s.paused, 'cur ' + s.cur); await t.shot('m_draft'); await t.pick(0);
+    // skip hop
+    await fresh('pond', { forceInline: true });
+    let skipped = false;
+    for (let i = 0; i < 14 && !skipped; i++) {
+      s = await t.st(); if (s.paused) { await t.pick(0); continue; }
+      if (s.st === 'dead') { await t.again(); await t.ev(() => { window.__chonk.S.noChase = true; }); continue; }
+      await t.page.waitForFunction(() => window.__chonk.G.t - window.__chonk.F.landT > 0.2 || window.__chonk.G.cur === 0, null, { timeout: 20000 });
+      const vis = await t.ev(() => window.__chonk.G.skipOk);
+      if (vis && i > 2) {
+        await t.shot('m_skip_trail');
+        const before = s.cur;
+        await t.ev(() => { const c = window.__chonk, P = c.pads(), far = P[c.G.cur + 2]; const D = Math.hypot(far.x - c.F.x, far.z - c.F.z); c.press(); c.F.chargeStart = performance.now() - ((D - 0.6) / 5.4) * 1000; c.release(); });
+        await t.page.waitForTimeout(80); await t.settle(); s = await t.st();
+        skipped = s.cur === before + 2; check('skip hop clears a pad', skipped, 'cur ' + before + ' -> ' + s.cur + ' ' + s.st + (s.st === 'dead' ? ' ' + await (async () => { await t.waitOver(); return t.cause(); })() : ''));
+      } else await t.hop();
+    }
+    if (!skipped) check('skip hop found a lined-up pad', false);
+    // the pike
+    await fresh('pond', { noChase: false }); await t.hop();
+    await t.page.waitForFunction(() => window.__chonk.G.danger > 0.55, null, { timeout: 120000 }); await t.shot('m_pike');
+    await t.page.waitForFunction(() => window.__chonk.G.state === 'dead', null, { timeout: 120000 }); await t.waitOver();
+    check('pike catches a frog that waits', true, await t.cause()); await t.shot('m_pike_over');
+    // dragonfly ride
+    await fresh('pond', { forceRide: true });
+    let rode = false;
+    for (let i = 0; i < 12 && !rode; i++) {
+      s = await t.st(); if (s.paused) { await t.pick(0); continue; }
+      const before = s.cur; await t.ev(() => { const c = window.__chonk; c.press(); c.fire(0); });
+      const towing = await t.page.waitForFunction(() => window.__chonk.ride.state === 'tow', null, { timeout: 2500 }).then(() => true, () => false);
+      if (towing) { await t.page.waitForTimeout(500); await t.shot('m_ride'); await t.settle(); s = await t.st(); rode = s.cur === before + 2 && s.st === 'idle'; check('dragonfly tows across the gap', rode, JSON.stringify(s)); }
+      else await t.settle();
+    }
+    if (!rode) check('dragonfly ride happened', false);
+    // weight: a fat frog sinks a small pad
+    await fresh('pond', { force: ['duck'] });
+    await t.ev(() => { window.__chonk.G.chonk = 9; window.__chonk.setScore(); }); await t.hop(); s = await t.st();
+    const heavy = await t.ev(() => { const p = window.__chonk.F.pad; return p && p.heavy && p.timer < 2.5; });
+    check('fat frog overloads a duck', heavy, JSON.stringify(s));
+    await t.page.waitForFunction(() => window.__chonk.G.state === 'dead', null, { timeout: 60000 }); await t.waitOver(); t.logs.push('     cause: ' + await t.cause());
+    // weight: log roll
+    await fresh('pond', { force: ['log'] });
+    await t.ev(() => { window.__chonk.G.chonk = 8; });
+    await t.ev(() => { const c = window.__chonk; c.press(); c.fire(0); });
+    await t.page.waitForFunction(() => window.__chonk.F.jump, null, { timeout: 5000 });
+    await t.ev(() => { const c = window.__chonk, j = c.F.jump, p = c.pads()[c.G.cur + 1]; j.x1 += Math.sin(p.yaw) * 0.22; j.z1 += Math.cos(p.yaw) * 0.22; });
+    await t.settle(); const rolling = await t.ev(() => !!(window.__chonk.F.pad && window.__chonk.F.pad.roll));
+    check('heavy off-centre landing rolls the log', rolling);
+    await t.page.waitForFunction(() => window.__chonk.G.state === 'dead', null, { timeout: 60000 }); await t.waitOver(); t.logs.push('     cause: ' + await t.cause());
+    // ice: overshoot slides off; a short landing stays on
+    await fresh('ice', { force: ['floe', 'floe', 'floe', 'floe'] }); await t.hop(-0.1); await t.hop(-0.1); s = await t.st(); check('ice: landing short stays on', s.st === 'idle', JSON.stringify(s));
+    await t.ev(() => { const c = window.__chonk; c.press(); c.fire(0.13); }); await t.page.waitForTimeout(60);
+    await t.page.waitForFunction(() => window.__chonk.F.slide || window.__chonk.G.state === 'dead', null, { timeout: 20000 }); await t.shot('m_slide');
+    await t.settle(); s = await t.st(); check('ice: landing long slides off', s.st === 'dead', s.st); if (s.st === 'dead') { await t.waitOver(); t.logs.push('     cause: ' + await t.cause()); }
+    // storm: wind changes the landing point
+    await fresh('storm'); await t.hop();
+    const w = await t.ev(() => { const c = window.__chonk, G = c.G; G.windT = 1; G.wind = 1; G.windN = 99; const a = c.need(); G.wind = -1; G.windT = -1; const b = c.need(); G.wind = 0; G.windT = 0; return [a, b]; });
+    check('wind: tailwind needs a shorter hold than headwind', w[0] < w[1] - 0.1, w.map(x => x.toFixed(2)).join(' vs '));
+    await t.ev(() => { const G = window.__chonk.G; G.windT = 1; G.windN = 99; }); await t.page.waitForTimeout(1500); await t.shot('m_wind'); await t.hop(); s = await t.st(); check('wind: compensated hop lands', s.st === 'idle', s.st);
+    // rapids: lead on a moving pad
+    await fresh('rapids'); for (let i = 0; i < 7; i++) { await t.hop(); await t.pick(0); } s = await t.st(); check('rapids: hops onto moving pads land', s.st !== 'dead' && s.cur >= 6, JSON.stringify(s));
+    // floaties, fish, croc
+    await fresh('pond'); await t.hop(); await t.ev(() => { const c = window.__chonk; c.G.perks.vest = 1; c.setScore(); });
+    await t.miss(); await t.settle(); s = await t.st();
+    check('floaties rescue a miss', s.st === 'idle' && !(s.perks.vest > 0), JSON.stringify(s));
+    await t.ev(() => { window.__r = Math.random; Math.random = () => 0.01; }); await t.miss();
+    await t.page.waitForFunction(() => window.__chonk.G.state === 'dead', null, { timeout: 30000 }); await t.waitOver(); const fc = await t.cause(); await t.ev(() => { Math.random = window.__r; });
+    check('fish finishes a miss', /Fish|lunch|circle|delicious/.test(fc), fc);
+    await fresh('pond', { force: ['croc'] }); await t.hop();
+    await t.page.waitForFunction(() => window.__chonk.G.state === 'dead', null, { timeout: 90000 }); await t.waitOver(); const cc = await t.cause();
+    check('crocodile eats a loiterer', /log|teeth/.test(cc), cc);
+    // result card: tap anywhere to go again
+    await t.page.mouse.click(40, 700); await t.page.waitForTimeout(300); s = await t.st(); check('tap anywhere restarts', s.st === 'idle' && s.cur === 0, JSON.stringify(s));
+  } catch (e) { bad = 1; t.logs.push('TEST ERR ' + e.message.split('\n')[0] + ' ' + JSON.stringify(await t.st())); await t.shot('99_err'); }
+  console.log(t.logs.join('\n'));
+  if (t.logs.some(l => /PAGEERROR|console\.error|TEST ERR/.test(l))) bad = 1;
+  await t.browser.close(); process.exit(bad);
 })();
