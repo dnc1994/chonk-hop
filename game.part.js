@@ -742,7 +742,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (G.paused && e.key >= '1' && e.key <= '3') { const b = $('choices').children[+e.key - 1]; if (b) b.click(); return; }
   if (e.code !== 'Space' && e.code !== 'Enter') return;
-  if (e.target && e.target.tagName === 'BUTTON') return;
+  if (e.target && (e.target.tagName === 'BUTTON' || e.target.tagName === 'A')) return;
   e.preventDefault(); if (e.repeat) return;
   if ($('over').classList.contains('on')) reset(); else press();
 });
